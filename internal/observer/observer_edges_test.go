@@ -232,14 +232,16 @@ func TestDetectVersionCandidateEvents_Guards(t *testing.T) {
 	ctx := context.Background()
 	o := &Observer{}
 
-	evs, partial := o.detectVersionCandidateEvents(ctx, nil, groupKey{Tag: "myapp"})
+	k1 := groupKey{Tag: "myapp"}
+	evs, partial := o.detectVersionCandidateEvents(ctx, nil, k1, k1.Tag, k1.imageRef(), nil)
 	if evs != nil || partial {
 		t.Errorf("opaque tag: evs=%v partial=%v, want nil/false", evs, partial)
 	}
 
 	reg := newFakeRegistry()
 	reg.listErr = errors.New("tags unavailable")
-	evs, partial = o.detectVersionCandidateEvents(ctx, reg, groupKey{Tag: "1.2.3"})
+	k2 := groupKey{Tag: "1.2.3"}
+	evs, partial = o.detectVersionCandidateEvents(ctx, reg, k2, k2.Tag, k2.imageRef(), nil)
 	if evs != nil || !partial {
 		t.Errorf("list failure: evs=%v partial=%v, want nil/true", evs, partial)
 	}

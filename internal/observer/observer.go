@@ -92,14 +92,19 @@ type groupKey struct {
 	Registry   string
 	Repository string
 	Tag        string
+	Digest     string
 	Platform   image.Platform
 }
 
 func (g groupKey) stateKey() state.Key {
-	return state.Key{Registry: g.Registry, Repository: g.Repository, Tag: g.Tag, Platform: g.Platform}
+	tag := g.Tag
+	if tag == "" && g.Digest != "" {
+		tag = "@" + g.Digest
+	}
+	return state.Key{Registry: g.Registry, Repository: g.Repository, Tag: tag, Platform: g.Platform}
 }
 
-// less orders groupKey deterministically (registry, repository, tag, platform).
+// less orders groupKey deterministically (registry, repository, tag, digest, platform).
 func (g groupKey) less(o groupKey) bool {
 	if g.Registry != o.Registry {
 		return g.Registry < o.Registry
@@ -109,6 +114,9 @@ func (g groupKey) less(o groupKey) bool {
 	}
 	if g.Tag != o.Tag {
 		return g.Tag < o.Tag
+	}
+	if g.Digest != o.Digest {
+		return g.Digest < o.Digest
 	}
 	if g.Platform.OS != o.Platform.OS {
 		return g.Platform.OS < o.Platform.OS
@@ -186,8 +194,8 @@ func (o *Observer) workers(n int) int {
 func groupContainers(containers []iwruntime.ContainerObservation) map[groupKey][]iwruntime.ContainerObservation {
 	groups := make(map[groupKey][]iwruntime.ContainerObservation)
 	for _, c := range containers {
-		if c.Image.IsDigestPinned() || c.Image.Tag == nil {
-			slog.Debug("groupContainers: skipping digest-pinned/tagless image",
+		if c.Image.Tag == nil && c.Image.Digest == nil {
+			slog.Debug("groupContainers: skipping tagless image",
 				"container", c.Name, "image", c.Image.String(),
 			)
 			continue
@@ -198,10 +206,15 @@ func groupContainers(containers []iwruntime.ContainerObservation) map[groupKey][
 			)
 			continue
 		}
+		var digest string
+		if c.Image.IsDigestPinned() && c.Image.Digest != nil {
+			digest = *c.Image.Digest
+		}
 		key := groupKey{
 			Registry:   c.Image.Registry,
 			Repository: c.Image.Repository,
-			Tag:        *c.Image.Tag,
+			Tag:        c.Image.TagOrEmpty(),
+			Digest:     digest,
 			Platform:   c.Platform,
 		}
 		groups[key] = append(groups[key], c)
@@ -216,9 +229,29 @@ func (o *Observer) now() time.Time {
 	return time.Now()
 }
 
+func (g groupKey) imageRef() image.Reference {
+	ref := image.Reference{Registry: g.Registry, Repository: g.Repository}
+	if g.Tag != "" {
+		t := g.Tag
+		ref.Tag = &t
+	}
+	if g.Digest != "" {
+		d := g.Digest
+		ref.Digest = &d
+	}
+	return ref
+}
+
+func (g groupKey) resolveTarget() string {
+	if g.Tag != "" {
+		return g.Tag
+	}
+	return g.Digest
+}
+
 func (o *Observer) checkGroup(ctx context.Context, key groupKey, members []iwruntime.ContainerObservation) Result {
 	result := Result{
-		Image:             image.Reference{Registry: key.Registry, Repository: key.Repository, Tag: &key.Tag},
+		Image:             key.imageRef(),
 		Platform:          key.Platform,
 		EffectivePolicy:   effectivePolicyFor(o.DefaultPolicy, members),
 		ContainerNames:    containerNames(members),
@@ -241,7 +274,7 @@ func (o *Observer) checkGroup(ctx context.Context, key groupKey, members []iwrun
 		result.Partial = true
 	}
 
-	registryObs, err := reg.ResolveForPlatform(ctx, key.Repository, key.Tag, key.Platform)
+	registryObs, err := reg.ResolveForPlatform(ctx, key.Repository, key.resolveTarget(), key.Platform)
 	if err != nil {
 		// Retain previous state and mark the result stale.
 		result.Err = err
@@ -274,27 +307,38 @@ func (o *Observer) checkGroup(ctx context.Context, key groupKey, members []iwrun
 		result.Partial = true
 	}
 
-	tv := version.ParseTag(key.Tag)
+	if key.Digest != "" {
+		cache := newGroupCache()
+		if inferredTag, ok := o.attemptEnrichment(ctx, reg, key, registryObs.PlatformManifestDigest, cache); ok {
+			candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key, inferredTag, result.Image, cache)
+			result.Events = append(result.Events, candidateEvents...)
+			if candidatesPartial {
+				result.Partial = true
+			}
+		}
+	} else {
+		tv := version.ParseTag(key.Tag)
 
-	// Opaque tags may need best-effort enrichment; share one tag-list
-	// fetch across every enrichment attempt in this group so multiple
-	// drifted running digests don't each re-list the repository.
-	var cache *groupCache
-	if tv.IsOpaque() {
-		cache = newGroupCache()
-	}
+		// Opaque tags may need best-effort enrichment; share one tag-list
+		// fetch across every enrichment attempt in this group so multiple
+		// drifted running digests don't each re-list the repository.
+		var cache *groupCache
+		if tv.IsOpaque() {
+			cache = newGroupCache()
+		}
 
-	digestEvents := o.detectDigestEvents(ctx, reg, key, tv, previous, found, registryObs, cache)
-	candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key)
-	result.Events = append(result.Events, digestEvents...)
-	if len(digestEvents) == 0 {
-		// No digest transition this cycle, so surface point-in-time drift:
-		// containers running a different digest than the registry serves.
-		result.Events = append(result.Events, o.detectDigestDriftEvents(ctx, reg, key, tv, result.ServedDigest, registryObs.PlatformManifestDigest, result.ContainerDigests, cache)...)
-	}
-	result.Events = append(result.Events, candidateEvents...)
-	if candidatesPartial {
-		result.Partial = true
+		digestEvents := o.detectDigestEvents(ctx, reg, key, tv, previous, found, registryObs, cache)
+		candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key, key.Tag, result.Image, cache)
+		result.Events = append(result.Events, digestEvents...)
+		if len(digestEvents) == 0 {
+			// No digest transition this cycle, so surface point-in-time drift:
+			// containers running a different digest than the registry serves.
+			result.Events = append(result.Events, o.detectDigestDriftEvents(ctx, reg, key, tv, result.ServedDigest, registryObs.PlatformManifestDigest, result.ContainerDigests, cache)...)
+		}
+		result.Events = append(result.Events, candidateEvents...)
+		if candidatesPartial {
+			result.Partial = true
+		}
 	}
 
 	if result.Err != nil {
@@ -480,8 +524,8 @@ func (o *Observer) detectDigestDriftEvents(ctx context.Context, reg registry.Reg
 }
 
 // detectVersionCandidateEvents computes version-based candidates.
-func (o *Observer) detectVersionCandidateEvents(ctx context.Context, reg registry.Registry, key groupKey) ([]event.Event, bool) {
-	tv := version.ParseTag(key.Tag)
+func (o *Observer) detectVersionCandidateEvents(ctx context.Context, reg registry.Registry, key groupKey, currentTag string, ref image.Reference, cache *groupCache) ([]event.Event, bool) {
+	tv := version.ParseTag(currentTag)
 	if tv.IsOpaque() {
 		return nil, false
 	}
@@ -489,15 +533,22 @@ func (o *Observer) detectVersionCandidateEvents(ctx context.Context, reg registr
 		return nil, false
 	}
 
-	tags, err := reg.ListTags(ctx, key.Repository)
+	var (
+		tags []string
+		err  error
+	)
+	if cache != nil {
+		tags, err = cache.list(ctx, reg, key.Repository)
+	} else {
+		tags, err = reg.ListTags(ctx, key.Repository)
+	}
 	if err != nil {
 		// Candidate analysis simply produces no events if we can't list
 		// tags - not a fatal error, but the result should say so
 		return nil, true
 	}
 
-	cs := version.AnalyzeCandidates(key.Tag, tags)
-	ref := image.Reference{Registry: key.Registry, Repository: key.Repository, Tag: &key.Tag}
+	cs := version.AnalyzeCandidates(currentTag, tags)
 
 	// Winners are resolved concurrently (they're independent), then events
 	// are assembled in canonical order so the result is deterministic.
@@ -565,7 +616,7 @@ func (o *Observer) detectVersionCandidateEvents(ctx context.Context, reg registr
 			Timestamp:    o.now(),
 			Image:        ref,
 			Type:         actualType,
-			CurrentTag:   key.Tag,
+			CurrentTag:   currentTag,
 			CandidateTag: e.c.Tag,
 			Platform:     key.Platform,
 		}

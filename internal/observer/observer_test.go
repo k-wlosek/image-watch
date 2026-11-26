@@ -720,3 +720,60 @@ func TestCandidateResolve_DedupedWithinOneCycle(t *testing.T) {
 		t.Errorf("expected exactly 1 resolve call for a candidate tag referenced by multiple categories, got %d", calls)
 	}
 }
+
+func TestDigestPinned_InferredVersionAndCandidates(t *testing.T) {
+	plat := image.Platform{OS: "linux", Architecture: "amd64"}
+	reg := newFakeRegistry()
+	reg.setDigest("acme/foo", "sha256:pinned", "sha256:pinned")
+	reg.setDigest("acme/foo", "1.2.3", "sha256:pinned")
+	reg.setDigest("acme/foo", "1.2.4", "sha256:v124")
+	reg.setTags("acme/foo", []string{"1.2.3", "1.2.4"})
+
+	rt := &fakeRuntime{containers: []iwruntime.ContainerObservation{
+		container("pinned1", "ghcr.io/acme/foo@sha256:pinned", "sha256:pinned", plat),
+	}}
+	o := newTestObserver(rt, reg)
+
+	results, err := o.Check(context.Background())
+	if err != nil {
+		t.Fatalf("Check error: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	r := results[0]
+	if !r.Image.IsDigestPinned() {
+		t.Fatalf("expected digest-pinned image reference, got %s", r.Image.String())
+	}
+	if len(r.Events) != 1 {
+		t.Fatalf("expected 1 event, got %d: %+v", len(r.Events), r.Events)
+	}
+	ev := r.Events[0]
+	if ev.Type != event.PatchAvailable || ev.CurrentTag != "1.2.3" || ev.CandidateTag != "1.2.4" {
+		t.Errorf("unexpected event: %+v", ev)
+	}
+}
+
+func TestDigestPinned_NoMatchingTag(t *testing.T) {
+	plat := image.Platform{OS: "linux", Architecture: "amd64"}
+	reg := newFakeRegistry()
+	reg.setDigest("acme/foo", "sha256:orphan", "sha256:orphan")
+	reg.setDigest("acme/foo", "1.2.3", "sha256:other")
+	reg.setTags("acme/foo", []string{"1.2.3"})
+
+	rt := &fakeRuntime{containers: []iwruntime.ContainerObservation{
+		container("pinned1", "ghcr.io/acme/foo@sha256:orphan", "sha256:orphan", plat),
+	}}
+	o := newTestObserver(rt, reg)
+
+	results, err := o.Check(context.Background())
+	if err != nil {
+		t.Fatalf("Check error: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if len(results[0].Events) != 0 {
+		t.Errorf("expected no events for unmatched digest-pinned image, got %+v", results[0].Events)
+	}
+}

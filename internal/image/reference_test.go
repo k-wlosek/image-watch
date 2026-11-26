@@ -94,3 +94,17 @@ func TestParseReference_NoRepositoryErrors(t *testing.T) {
 		t.Error("expected an error when no repository can be determined")
 	}
 }
+
+func TestRefLabel(t *testing.T) {
+	tag := "1.2.3"
+	if got := (Reference{Tag: &tag}).RefLabel(); got != "1.2.3" {
+		t.Errorf("RefLabel with tag = %q, want 1.2.3", got)
+	}
+	dig := "sha256:abc"
+	if got := (Reference{Digest: &dig}).RefLabel(); got != "@sha256:abc" {
+		t.Errorf("RefLabel with digest = %q, want @sha256:abc", got)
+	}
+	if got := (Reference{}).RefLabel(); got != "" {
+		t.Errorf("RefLabel empty = %q, want empty", got)
+	}
+}

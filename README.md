@@ -383,4 +383,3 @@ go tool cover -func=coverage.out
 - [ ] containerd runtime adapter
 - [ ] CalVer and similar schemes (currently treated as plain SemVer, not as a calendrical scheme)
 - [ ] custom grammars for non-SemVer schemes
-- [ ] support for digest-pinned references (`image@sha256:…`) in the notification pipeline (they are recognized but excluded from analysis)
