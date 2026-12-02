@@ -77,9 +77,9 @@ func (d *Daemon) runCycle(ctx context.Context) {
 				}
 			}
 			fresh := r.Err == nil && !r.Partial
-			d.Metrics.UpdateAvailability(imageName, r.Image.TagOrEmpty(), r.Platform.String(), fresh, present)
+			d.Metrics.UpdateAvailability(imageName, r.Image.RefLabel(), r.Platform.String(), fresh, present)
 			if fresh {
-				d.Metrics.SetDigestDrift(imageName, r.Image.TagOrEmpty(), r.Platform.String(), drift != nil)
+				d.Metrics.SetDigestDrift(imageName, r.Image.RefLabel(), r.Platform.String(), drift != nil)
 			}
 		}
 
@@ -168,7 +168,7 @@ func computeDigestDrift(r observer.Result) *digestDrift {
 	}
 	d := &digestDrift{
 		image:    r.Image.Registry + "/" + r.Image.Repository,
-		tag:      r.Image.TagOrEmpty(),
+		tag:      r.Image.RefLabel(),
 		platform: r.Platform.String(),
 		served:   shortDigest(r.ServedDigest),
 	}

@@ -29,6 +29,17 @@ func (r Reference) TagOrEmpty() string {
 	return *r.Tag
 }
 
+// RefLabel returns the tag if set, "@<digest>" if digest-pinned, or "" if unset.
+func (r Reference) RefLabel() string {
+	if r.Tag != nil {
+		return *r.Tag
+	}
+	if r.Digest != nil {
+		return "@" + *r.Digest
+	}
+	return ""
+}
+
 // String renders the reference in canonical form.
 func (r Reference) String() string {
 	base := fmt.Sprintf("%s/%s", r.Registry, r.Repository)

@@ -141,8 +141,8 @@ func (o *Observer) attemptEnrichment(ctx context.Context, reg registry.Registry,
 				)
 				continue
 			}
-			if obs[i].PlatformManifestDigest == newDigest {
-				slog.Debug("enrichment resolved", "image", key.Registry+"/"+key.Repository, "tag", key.Tag, "inferred_tag", candidates[i].raw)
+			if obs[i].PlatformManifestDigest == newDigest || (key.Digest != "" && obs[i].IndexDigest == key.Digest) {
+				slog.Debug("enrichment resolved", "image", key.Registry+"/"+key.Repository, "tag", key.Tag, "digest", key.Digest, "inferred_tag", candidates[i].raw)
 				o.observeEnrichment(true)
 				return candidates[i].raw, true
 			}

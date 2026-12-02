@@ -137,7 +137,7 @@ func runCheck() {
 	}
 
 	if len(results) == 0 {
-		fmt.Println("no monitored images (no running containers with tagged, non-digest-pinned images)")
+		fmt.Println("no monitored images (no running containers with tagged or digest-pinned images)")
 		return
 	}
 
@@ -166,7 +166,7 @@ func runCheck() {
 }
 
 func printResult(r observer.Result) {
-	fmt.Printf("\n%s:%s (%s)\n", r.Image.Registry+"/"+r.Image.Repository, r.Image.TagOrEmpty(), r.Platform.String())
+	fmt.Printf("\n%s (%s)\n", r.Image.String(), r.Platform.String())
 	fmt.Printf("  containers: %v\n", r.ContainerNames)
 	fmt.Printf("  policy:     %s\n", enabledCategories(r.EffectivePolicy))
 
