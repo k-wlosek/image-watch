@@ -189,6 +189,13 @@ func TestComputeDigestDrift(t *testing.T) {
 	if got := computeDigestDrift(allMatch); got != nil {
 		t.Errorf("expected nil drift when every container matches")
 	}
+
+	dig := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	pinned := base
+	pinned.Image = image.Reference{Registry: "ghcr.io", Repository: "acme/foo", Digest: &dig}
+	if got := computeDigestDrift(pinned); got == nil || got.tag != "@"+dig {
+		t.Errorf("digest-pinned drift tag = %v, want %q", got, "@"+dig)
+	}
 }
 
 func TestRunCycle_SuccessfulCycle(t *testing.T) {

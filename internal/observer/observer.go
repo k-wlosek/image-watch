@@ -307,14 +307,14 @@ func (o *Observer) checkGroup(ctx context.Context, key groupKey, members []iwrun
 		result.Partial = true
 	}
 
+	var (
+		candidateTarget string
+		cache           *groupCache
+	)
 	if key.Digest != "" {
-		cache := newGroupCache()
+		cache = newGroupCache()
 		if inferredTag, ok := o.attemptEnrichment(ctx, reg, key, registryObs.PlatformManifestDigest, cache); ok {
-			candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key, inferredTag, result.Image, cache)
-			result.Events = append(result.Events, candidateEvents...)
-			if candidatesPartial {
-				result.Partial = true
-			}
+			candidateTarget = inferredTag
 		}
 	} else {
 		tv := version.ParseTag(key.Tag)
@@ -322,19 +322,22 @@ func (o *Observer) checkGroup(ctx context.Context, key groupKey, members []iwrun
 		// Opaque tags may need best-effort enrichment; share one tag-list
 		// fetch across every enrichment attempt in this group so multiple
 		// drifted running digests don't each re-list the repository.
-		var cache *groupCache
 		if tv.IsOpaque() {
 			cache = newGroupCache()
 		}
 
 		digestEvents := o.detectDigestEvents(ctx, reg, key, tv, previous, found, registryObs, cache)
-		candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key, key.Tag, result.Image, cache)
 		result.Events = append(result.Events, digestEvents...)
 		if len(digestEvents) == 0 {
 			// No digest transition this cycle, so surface point-in-time drift:
 			// containers running a different digest than the registry serves.
 			result.Events = append(result.Events, o.detectDigestDriftEvents(ctx, reg, key, tv, result.ServedDigest, registryObs.PlatformManifestDigest, result.ContainerDigests, cache)...)
 		}
+		candidateTarget = key.Tag
+	}
+
+	if candidateTarget != "" {
+		candidateEvents, candidatesPartial := o.detectVersionCandidateEvents(ctx, reg, key, candidateTarget, result.Image, cache)
 		result.Events = append(result.Events, candidateEvents...)
 		if candidatesPartial {
 			result.Partial = true
