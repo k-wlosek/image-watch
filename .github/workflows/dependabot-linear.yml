@@ -1,0 +1,52 @@
+
+name: Dependabot Linear integration
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  linear:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Add Linear magic word
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          # Skip if an existing Linear issue is referenced.
+          if printf '%s\n' "$PR_TITLE" "$PR_BODY" "$PR_BRANCH" |
+            grep -Eiq '(^|[^[:alnum:]_-])K-[0-9]+([^[:alnum:]_-]|$)'; then
+            echo "Existing Linear issue reference found. Skipping."
+            exit 0
+          fi
+
+          # Skip if the closing magic word already exists.
+          if grep -Eiq '(^|[^[:alnum:]_-])Fixes[[:space:]]+K-NEW([^[:alnum:]_-]|$)' <<< "$PR_BODY"; then
+            echo "Fixes K-NEW already exists."
+            exit 0
+          fi
+
+          # Append the Linear magic word.
+          if [[ -n "$PR_BODY" ]]; then
+            NEW_BODY="${PR_BODY}"$'\n\nFixes K-NEW'
+          else
+            NEW_BODY='Fixes K-NEW'
+          fi
+
+          gh pr edit "$PR_NUMBER" \
+            --repo "$REPO" \
+            --body "$NEW_BODY"
+
+          echo "Added Fixes K-NEW."
