@@ -1,6 +1,6 @@
 module github.com/k-wlosek/image-watch
 
-go 1.26.6
+go 1.27.4
 
 require modernc.org/sqlite v1.64.0
 
